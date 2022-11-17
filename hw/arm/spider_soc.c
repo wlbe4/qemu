@@ -140,6 +140,8 @@ static void spider_init(MachineState *machine, int board_id)
 
     spider_binfo.ram_size = machine->ram_size;
     spider_binfo.board_id = board_id;
+    spider_binfo.secure_board_setup = true;
+    spider_binfo.secure_boot = true;
     arm_load_kernel(cpu, machine, &spider_binfo);
 }
 
