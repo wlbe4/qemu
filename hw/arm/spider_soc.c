@@ -22,9 +22,9 @@
 #include "hw/char/pl011.h"
 #include "qom/object.h"
 
-#define VERSATILE_FLASH_ADDR 0x34000000
-#define VERSATILE_FLASH_SIZE (64 * 1024 * 1024)
-#define VERSATILE_FLASH_SECT_SIZE (256 * 1024)
+//#define VERSATILE_FLASH_ADDR 0x34000000
+//#define VERSATILE_FLASH_SIZE (64 * 1024 * 1024)
+//#define VERSATILE_FLASH_SECT_SIZE (256 * 1024)
 
 /* Board init.  */
 
