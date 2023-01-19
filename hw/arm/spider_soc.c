@@ -87,7 +87,7 @@ static void spider_init(MachineState *machine, int board_id)
         pic[n] = qdev_get_gpio_in(dev, n);
     }
 
-    pl011_create(0xD000817000, pic[12], serial_hd(0));
+    pl011_create(0xD000307000, pic[12], serial_hd(0));
 
     /* Add PL031 Real Time Clock. */
     //sysbus_create_simple("pl031", 0x101e8000, pic[10]);
