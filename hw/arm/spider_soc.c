@@ -27,7 +27,6 @@
 //#define VERSATILE_FLASH_SECT_SIZE (256 * 1024)
 
 /* Board init.  */
-
 static struct arm_boot_info spider_binfo;
 typedef struct spider_soc_memories_
 {
@@ -39,11 +38,16 @@ typedef struct spider_soc_memories_
 }spider_soc_memories;
 
 spider_soc_memories soc_memories[] = {
-    {.name = "GPRAM",   .add = 0xC000000000ULL, .size = 4 * MiB},
-    {.name = "ROM",     .add = 0xC004000000ULL, .size = 128 * KiB},
+    {.name = "SPIDER_GPRAM",   .add = 0xC000000000ULL, .size = 4 * MiB},
+//    {.name = "SPIDER_ROM",     .add = 0xC004000000ULL, .size = 128 * KiB},
+    {.name = "SPIDER_ROM",     .add = 0xC004000000ULL, .size = 4 * MiB},
+    {.name = "SPIDER_DRAM",    .add = 0x0000000000ULL, .size = 1 * GiB},
 };
 #define ARRAY_LEN(x) (sizeof(x) / sizeof(x[0]))
 
+//MemoryRegion spider_flash;
+//#define FLASH_SIZE          (4 * MiB)
+//#define FLASH_BASE_ADDRESS  0x00000000
 static void spider_init(MachineState *machine, int board_id)
 {
     Object *cpuobj;
@@ -67,6 +71,10 @@ static void spider_init(MachineState *machine, int board_id)
     qdev_realize(DEVICE(cpuobj), NULL, &error_fatal);
 
     cpu = ARM_CPU(cpuobj);
+
+//    memory_region_init_rom(&spider_flash, OBJECT(machine), "SPIDER.flash",
+//                           FLASH_SIZE, &error_fatal);
+//    memory_region_add_subregion(sysmem, FLASH_BASE_ADDRESS, &spider_flash);
 
     /* ??? RAM should repeat to fill physical memory space.  */
     /* SDRAM at address 0xd000000000.  */
