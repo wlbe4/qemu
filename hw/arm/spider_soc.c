@@ -20,6 +20,7 @@
 #include "hw/block/flash.h"
 #include "qemu/error-report.h"
 #include "hw/char/pl011.h"
+#include "hw/char/serial.h"
 #include "qom/object.h"
 
 //#define VERSATILE_FLASH_ADDR 0x34000000
@@ -96,6 +97,8 @@ static void spider_init(MachineState *machine, int board_id)
     }
 
     pl011_create(0xD000307000, pic[12], serial_hd(0));
+    //serial_mm_init(sysmem, 0xD000307000, 2, pic[12], 115200, serial_hd(0), DEVICE_NATIVE_ENDIAN);
+
 
     /* Add PL031 Real Time Clock. */
     //sysbus_create_simple("pl031", 0x101e8000, pic[10]);
