@@ -39,10 +39,9 @@ typedef struct spider_soc_memories_
 }spider_soc_memories;
 
 spider_soc_memories soc_memories[] = {
-    {.name = "SPIDER_GPRAM",   .add = 0xC000000000ULL, .size = 4 * MiB},
-//    {.name = "SPIDER_ROM",     .add = 0xC004000000ULL, .size = 128 * KiB},
-    {.name = "SPIDER_ROM",     .add = 0xC004000000ULL, .size = 4 * MiB},
-    {.name = "SPIDER_DRAM",    .add = 0x0000000000ULL, .size = 1 * GiB},
+    {.name = "SPIDER_GPRAM",   .add = 0xC000000000ULL, .size = 64 * MiB},   // The real size is 4MB
+    {.name = "SPIDER_ROM",     .add = 0xC004000000ULL, .size = 192 * MiB}, // The real size is 128KB
+    {.name = "SPIDER_DRAM",    .add = 0x0000000000ULL, .size = 4 * GiB},
 };
 #define ARRAY_LEN(x) (sizeof(x) / sizeof(x[0]))
 
@@ -58,14 +57,14 @@ static void spider_init(MachineState *machine, int board_id)
     DeviceState *dev;
     int n;
 
-    if (machine->ram_size > 0x10000000) {
-        /* Device starting at address 0x10000000,
-         * and memory cannot overlap with devices.
-         * Refuse to run rather than behaving very confusingly.
-         */
-        error_report("spider-soc: memory size must not exceed 256MB");
-        exit(1);
-    }
+    //if (machine->ram_size > 0x10000000) {
+    //    /* Device starting at address 0x10000000,
+    //     * and memory cannot overlap with devices.
+    //     * Refuse to run rather than behaving very confusingly.
+    //     */
+    //    error_report("spider-soc: memory size must not exceed 256MB");
+    //    exit(1);
+    //}
 
     cpuobj = object_new(machine->cpu_type);
 
