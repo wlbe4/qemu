@@ -27,7 +27,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(Spider, SPIDER)
 
 #define SPIDER_NR_IRQS    96
 
-#define SPIDER_UART0_IRQ_0          12
+#define SPIDER_UART0_IRQ_0          1   // GIC_SPI
 
 #define SPIDER_GPRAM_ADDR           0xC000000000ULL
 #define SPIDER_GPRAM_SIZE           (64*MiB)    // The real size is 4MB
