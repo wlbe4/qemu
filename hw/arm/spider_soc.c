@@ -15,13 +15,27 @@
 #include "hw/arm/boot.h"
 #include "kvm_arm.h"
 #include "sysemu/sysemu.h"
+#include "net/net.h"
+#include "sysemu/device_tree.h"
 #include "hw/pci/pci.h"
 #include "hw/irq.h"
 #include "hw/boards.h"
 #include "hw/block/flash.h"
 #include "qemu/error-report.h"
+#include "hw/arm/fdt.h"
 #include "hw/arm/spider_soc.h"
 #include "qom/object.h"
+// This should be changed
+#include "hw/pci-host/gpex.h"
+
+// From linker.h
+// APB_BASE_ADDRESS    0xD000000000
+// From base_addresses.h
+// Base is 0x40000000000
+// #define PCIE_RP_PHY_PCIE_RP_PHY_DUMMY_REGFILE_BASE_ADDR  0x40000600000  //pcie_rp_phy.pcie_rp_phy_dummy_regfile
+//#define APB_ADR(x) ((x) - 0x40000000000 + 0xD000000000)
+//#define PCIE_BASE APB_ADR(0x40000198000)
+#define PCIE_BASE  0xE040000000
 
 /* Board init.  */
 static struct arm_boot_info spider_binfo;
@@ -32,14 +46,34 @@ typedef struct spider_soc_memories_
     const char *    name;
     uint64_t        add;
     uint64_t        size;
-}spider_soc_memories;
+} spider_soc_memories;
 
-spider_soc_memories soc_memories[] = {
+// Keep the enum SpiderMemTypes up to date.
+static spider_soc_memories soc_memories[] = {
     {.name = "SPIDER_GPRAM",   .add = SPIDER_GPRAM_ADDR,    .size = SPIDER_GPRAM_SIZE},
     {.name = "SPIDER_ROM",     .add = SPIDER_ROM_ADDR,      .size = SPIDER_ROM_SIZE},
     {.name = "SPIDER_DRAM",    .add = MM_TOP_DDR,           .size = MM_TOP_DDR_SIZE},
 };
 #define ARRAY_LEN(x) (sizeof(x) / sizeof(x[0]))
+
+static MemMapEntry base_memmap[] = {
+    [SPIDER_GPRAM]              = {SPIDER_GPRAM_ADDR, SPIDER_GPRAM_SIZE},
+    [SPIDER_ROM]                = {SPIDER_ROM_ADDR,   SPIDER_ROM_SIZE},
+    [SPIDER_DRAM]               = {MM_TOP_DDR,        MM_TOP_DDR_SIZE},
+    // Taken from virt.c change to somthing sensible
+#if 1
+    /*                              PCIE_BASE  0xE040000000 */
+    [SPIDER_PCIE_MMIO]          = { PCIE_BASE + 0x10000000, 0x2eff0000 },
+    [SPIDER_PCIE_PIO]           = { PCIE_BASE + 0x3eff0000, 0x00010000 },
+    [SPIDER_PCIE_ECAM]          = { PCIE_BASE + 0x3f000000, 0x01000000 },
+    [SPIDER_HIGH_PCIE_MMIO]     = { 0x0, 512 * GiB },
+#else
+    [SPIDER_PCIE_MMIO]          = { PCIE_BASE,          0x1000 },
+    [SPIDER_PCIE_PIO]           = { PCIE_BASE + 0x1000, 0x1000 },
+    [SPIDER_PCIE_ECAM]          = { PCIE_BASE + 0x2000, 0x1000 },
+    [SPIDER_HIGH_PCIE_MMIO]     = { 0x0, 512 * GiB },
+#endif
+};
 
 static void create_gic(Spider *sms)
 {
@@ -135,6 +169,81 @@ static void create_uart(const Spider *sms, hwaddr base,
     sysbus_connect_irq(s, 0, qdev_get_gpio_in(sms->gic, irq));
 }
 
+static void create_pcie(Spider *sms)
+{
+    hwaddr base_mmio = sms->memmap[SPIDER_PCIE_MMIO].base;
+    hwaddr size_mmio = sms->memmap[SPIDER_PCIE_MMIO].size;
+    hwaddr base_mmio_high = sms->memmap[SPIDER_HIGH_PCIE_MMIO].base;
+    hwaddr size_mmio_high = sms->memmap[SPIDER_HIGH_PCIE_MMIO].size;
+    hwaddr base_pio = sms->memmap[SPIDER_PCIE_PIO].base;
+    //hwaddr size_pio = sms->memmap[SPIDER_PCIE_PIO].size;
+    hwaddr base_ecam, size_ecam;
+    //hwaddr base = base_mmio;
+    //int nr_pcie_buses;
+    //int irq = sms->irqmap[SPIDER_PCIE];
+    int irq = SPIDER_PCIE_IRQ; // TODO: do somthing sensible
+    MemoryRegion *mmio_alias;
+    MemoryRegion *mmio_reg;
+    MemoryRegion *ecam_alias;
+    MemoryRegion *ecam_reg;
+    DeviceState *dev;
+    //char *nodename;
+    int i /*, ecam_id*/;
+    PCIHostState *pci;
+    //MachineState *ms = MACHINE(sms);
+
+    dev = qdev_new(TYPE_GPEX_HOST);
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal);
+
+    //ecam_id = VIRT_ECAM_ID(sms->highmem_ecam);
+    //base_ecam = sms->memmap[ecam_id].base;
+    //size_ecam = sms->memmap[ecam_id].size;
+    //ecam_id = VIRT_ECAM_ID(sms->highmem_ecam);
+    base_ecam = sms->memmap[SPIDER_PCIE_ECAM].base;
+    size_ecam = sms->memmap[SPIDER_PCIE_ECAM].size;
+    //nr_pcie_buses = size_ecam / PCIE_MMCFG_SIZE_MIN;
+    /* Map only the first size_ecam bytes of ECAM space */
+    ecam_alias = g_new0(MemoryRegion, 1);
+    ecam_reg = sysbus_mmio_get_region(SYS_BUS_DEVICE(dev), 0);
+    memory_region_init_alias(ecam_alias, OBJECT(dev), "pcie-ecam",
+                             ecam_reg, 0, size_ecam);
+    memory_region_add_subregion(get_system_memory(), base_ecam, ecam_alias);
+
+    /* Map the MMIO window into system address space so as to expose
+     * the section of PCI MMIO space which starts at the same base address
+     * (ie 1:1 mapping for that part of PCI MMIO space visible through
+     * the window).
+     */
+    mmio_alias = g_new0(MemoryRegion, 1);
+    mmio_reg = sysbus_mmio_get_region(SYS_BUS_DEVICE(dev), 1);
+    memory_region_init_alias(mmio_alias, OBJECT(dev), "pcie-mmio",
+                             mmio_reg, base_mmio, size_mmio);
+    memory_region_add_subregion(get_system_memory(), base_mmio, mmio_alias);
+
+    if (sms->highmem_mmio) {
+        /* Map high MMIO space */
+        MemoryRegion *high_mmio_alias = g_new0(MemoryRegion, 1);
+
+        memory_region_init_alias(high_mmio_alias, OBJECT(dev), "pcie-mmio-high",
+                                 mmio_reg, base_mmio_high, size_mmio_high);
+        memory_region_add_subregion(get_system_memory(), base_mmio_high,
+                                    high_mmio_alias);
+    }
+
+    /* Map IO port space */
+    sysbus_mmio_map(SYS_BUS_DEVICE(dev), 2, base_pio);
+
+    for (i = 0; i < GPEX_NUM_IRQS; i++) {
+        sysbus_connect_irq(SYS_BUS_DEVICE(dev), i,
+                           qdev_get_gpio_in(sms->gic, irq + i));
+        gpex_set_irq_num(GPEX_HOST(dev), i, irq + i);
+    }
+
+    pci = PCI_HOST_BRIDGE(dev);
+    //pci->bypass_iommu = sms->default_bus_bypass_iommu;
+    pci->bypass_iommu = true;
+    sms->bus = pci->bus;
+}
 
 //MemoryRegion spider_flash;
 //#define FLASH_SIZE          (4 * MiB)
@@ -154,6 +263,16 @@ static void spider_init_machine(MachineState *machine, int board_id)
 
     cpu = ARM_CPU(cpuobj);
 
+    /* High memory is enabled by default */
+    sms->highmem = true;
+    // See create_gic
+    sms->gic_version = SPIDER_GIC_VERSION_3;
+
+    sms->highmem_ecam = false;
+    sms->highmem_mmio = false;
+    //sms->highmem_redists = true;
+
+    sms->memmap = base_memmap;
 //    memory_region_init_rom(&spider_flash, OBJECT(machine), "SPIDER.flash",
 //                           FLASH_SIZE, &error_fatal);
 //    memory_region_add_subregion(sysmem, FLASH_BASE_ADDRESS, &spider_flash);
@@ -171,6 +290,7 @@ static void spider_init_machine(MachineState *machine, int board_id)
 
     create_gic(sms);
     create_uart(sms, SPIDER_UART0_ADDR, sysmem, serial_hd(0));
+    create_pcie(sms);
 
     /* Add PL031 Real Time Clock. */
     //sysbus_create_simple("pl031", 0x101e8000, pic[10]);
