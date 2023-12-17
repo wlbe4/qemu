@@ -340,7 +340,11 @@ static void designware_pcie_root_config_write(PCIDevice *d, uint32_t address,
         break;
 
     case DESIGNWARE_PCIE_ATU_VIEWPORT:
-        root->atu_viewport = val;
+        /* The kernel code pcie-designware.c::dw_pcie_iatu_detect
+         * writes 0xFF and reads it back and add 1 to the result
+         */
+        root->atu_viewport = val < (DESIGNWARE_PCIE_NUM_VIEWPORTS - 1) ?
+                             val : (DESIGNWARE_PCIE_NUM_VIEWPORTS - 1);
         break;
 
     case DESIGNWARE_PCIE_ATU_LOWER_BASE:
@@ -695,6 +699,8 @@ static void designware_pcie_host_realize(DeviceState *dev, Error **errp)
                                      &s->pci.io,
                                      0, 4,
                                      TYPE_PCIE_BUS);
+    /* Backport form commit 3d449bc60309 */
+    pci->bus->flags |= PCI_BUS_EXTENDED_CONFIG_SPACE;
 
     memory_region_init(&s->pci.address_space_root,
                        OBJECT(s),

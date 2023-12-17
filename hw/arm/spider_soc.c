@@ -27,15 +27,28 @@
 #include "qom/object.h"
 // This should be changed
 #include "hw/pci-host/gpex.h"
+#include "hw/pci-host/designware.h"
+
+#include "hw/misc/unimp.h"
 
 // From linker.h
 // APB_BASE_ADDRESS    0xD000000000
 // From base_addresses.h
 // Base is 0x40000000000
 // #define PCIE_RP_PHY_PCIE_RP_PHY_DUMMY_REGFILE_BASE_ADDR  0x40000600000  //pcie_rp_phy.pcie_rp_phy_dummy_regfile
-//#define APB_ADR(x) ((x) - 0x40000000000 + 0xD000000000)
-//#define PCIE_BASE APB_ADR(0x40000198000)
+#define APB_ADR(x) ((x) - 0x40000000000 + 0xD000000000)
+
+#define PCIE_RP_CTRL_MMU_BASE_ADD 0x4000019E000
+#define PCIE_RP_PHY_PCIE_RP_PHY_DUMMY_REGFILE_BASE_ADDR 0x40000600000
+#define APB_CTRL_MAIN_D2_RP_APB_CTRL_BASE_ADDR 0x40000650000
+
+#if 1
 #define PCIE_BASE  0xE040000000
+#else
+#define PCIE_BASE        APB_ADR(APB_CTRL_MAIN_D2_RP_APB_CTRL_BASE_ADDR)
+#endif
+#define PCIE_RP_BASE     PCIE_BASE
+#define PCIE_RP_PHY_BASE APB_ADR(PCIE_RP_PHY_PCIE_RP_PHY_DUMMY_REGFILE_BASE_ADDR)
 
 /* Board init.  */
 static struct arm_boot_info spider_binfo;
@@ -169,80 +182,32 @@ static void create_uart(const Spider *sms, hwaddr base,
     sysbus_connect_irq(s, 0, qdev_get_gpio_in(sms->gic, irq));
 }
 
-static void create_pcie(Spider *sms)
+static void create_pcie(Spider *sms, Object *cpuobj)
 {
-    hwaddr base_mmio = sms->memmap[SPIDER_PCIE_MMIO].base;
-    hwaddr size_mmio = sms->memmap[SPIDER_PCIE_MMIO].size;
-    hwaddr base_mmio_high = sms->memmap[SPIDER_HIGH_PCIE_MMIO].base;
-    hwaddr size_mmio_high = sms->memmap[SPIDER_HIGH_PCIE_MMIO].size;
-    hwaddr base_pio = sms->memmap[SPIDER_PCIE_PIO].base;
-    //hwaddr size_pio = sms->memmap[SPIDER_PCIE_PIO].size;
-    hwaddr base_ecam, size_ecam;
-    //hwaddr base = base_mmio;
-    //int nr_pcie_buses;
-    //int irq = sms->irqmap[SPIDER_PCIE];
-    int irq = SPIDER_PCIE_IRQ; // TODO: do somthing sensible
-    MemoryRegion *mmio_alias;
-    MemoryRegion *mmio_reg;
-    MemoryRegion *ecam_alias;
-    MemoryRegion *ecam_reg;
-    DeviceState *dev;
-    //char *nodename;
-    int i /*, ecam_id*/;
-    PCIHostState *pci;
-    //MachineState *ms = MACHINE(sms);
+    //DeviceState *ds;
+    SysBusDevice *s = SYS_BUS_DEVICE(&sms->pcie);
 
-    dev = qdev_new(TYPE_GPEX_HOST);
-    sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal);
+    //ds = qdev_new(TYPE_DESIGNWARE_PCIE_HOST);
+    //s = SYS_BUS_DEVICE(ds);
+    //sysbus_realize_and_unref(s, &error_fatal);
 
-    //ecam_id = VIRT_ECAM_ID(sms->highmem_ecam);
-    //base_ecam = sms->memmap[ecam_id].base;
-    //size_ecam = sms->memmap[ecam_id].size;
-    //ecam_id = VIRT_ECAM_ID(sms->highmem_ecam);
-    base_ecam = sms->memmap[SPIDER_PCIE_ECAM].base;
-    size_ecam = sms->memmap[SPIDER_PCIE_ECAM].size;
-    //nr_pcie_buses = size_ecam / PCIE_MMCFG_SIZE_MIN;
-    /* Map only the first size_ecam bytes of ECAM space */
-    ecam_alias = g_new0(MemoryRegion, 1);
-    ecam_reg = sysbus_mmio_get_region(SYS_BUS_DEVICE(dev), 0);
-    memory_region_init_alias(ecam_alias, OBJECT(dev), "pcie-ecam",
-                             ecam_reg, 0, size_ecam);
-    memory_region_add_subregion(get_system_memory(), base_ecam, ecam_alias);
+    /* Should be in spider_realise but it is not called! */
+    sysbus_realize(s, &error_abort);
+    sysbus_mmio_map(s, 0, PCIE_RP_BASE);
+    //sysbus_mmio_map(s, 0, 0xE040180000);
 
-    /* Map the MMIO window into system address space so as to expose
-     * the section of PCI MMIO space which starts at the same base address
-     * (ie 1:1 mapping for that part of PCI MMIO space visible through
-     * the window).
+    /* Connect IRQ */
+    sysbus_connect_irq(s, 0, qdev_get_gpio_in(sms->gic, SPIDER_PCI_INTA_IRQ));
+    sysbus_connect_irq(s, 1, qdev_get_gpio_in(sms->gic, SPIDER_PCI_INTB_IRQ));
+    sysbus_connect_irq(s, 2, qdev_get_gpio_in(sms->gic, SPIDER_PCI_INTC_IRQ));
+    sysbus_connect_irq(s, 3, qdev_get_gpio_in(sms->gic, SPIDER_PCI_INTD_IRQ));
+
+    /*
+     * PCIe PHY
      */
-    mmio_alias = g_new0(MemoryRegion, 1);
-    mmio_reg = sysbus_mmio_get_region(SYS_BUS_DEVICE(dev), 1);
-    memory_region_init_alias(mmio_alias, OBJECT(dev), "pcie-mmio",
-                             mmio_reg, base_mmio, size_mmio);
-    memory_region_add_subregion(get_system_memory(), base_mmio, mmio_alias);
+    create_unimplemented_device("pcie-phy", PCIE_RP_PHY_BASE,
+                                0x10000);
 
-    if (sms->highmem_mmio) {
-        /* Map high MMIO space */
-        MemoryRegion *high_mmio_alias = g_new0(MemoryRegion, 1);
-
-        memory_region_init_alias(high_mmio_alias, OBJECT(dev), "pcie-mmio-high",
-                                 mmio_reg, base_mmio_high, size_mmio_high);
-        memory_region_add_subregion(get_system_memory(), base_mmio_high,
-                                    high_mmio_alias);
-    }
-
-    /* Map IO port space */
-    sysbus_mmio_map(SYS_BUS_DEVICE(dev), 2, base_pio);
-
-    for (i = 0; i < GPEX_NUM_IRQS; i++) {
-        sysbus_connect_irq(SYS_BUS_DEVICE(dev), i,
-                           qdev_get_gpio_in(sms->gic, irq + i));
-        gpex_set_irq_num(GPEX_HOST(dev), i, irq + i);
-    }
-
-    pci = PCI_HOST_BRIDGE(dev);
-    //pci->bypass_iommu = sms->default_bus_bypass_iommu;
-    pci->bypass_iommu = true;
-    sms->bus = pci->bus;
 }
 
 //MemoryRegion spider_flash;
@@ -290,7 +255,7 @@ static void spider_init_machine(MachineState *machine, int board_id)
 
     create_gic(sms);
     create_uart(sms, SPIDER_UART0_ADDR, sysmem, serial_hd(0));
-    create_pcie(sms);
+    create_pcie(sms, cpuobj);
 
     /* Add PL031 Real Time Clock. */
     //sysbus_create_simple("pl031", 0x101e8000, pic[10]);
@@ -345,6 +310,7 @@ static void spider_init_machine(MachineState *machine, int board_id)
     spider_binfo.board_id = board_id;
     spider_binfo.secure_board_setup = true;
     spider_binfo.secure_boot = true;
+
     arm_load_kernel(cpu, machine, &spider_binfo);
 }
 
@@ -404,6 +370,7 @@ spider_ref_get_default_cpu_node_id(const MachineState *ms, int idx)
 static void spider_class_init(ObjectClass *oc, void *data)
 {
     MachineClass *mc = MACHINE_CLASS(oc);
+    //DeviceClass *dc = DEVICE_CLASS(oc);
 
     mc->desc = "Pliops Spider SoC Cortex-A53";
     mc->init = spider_soc_init;
@@ -418,6 +385,17 @@ static void spider_class_init(ObjectClass *oc, void *data)
     mc->possible_cpu_arch_ids = spider_ref_possible_cpu_arch_ids;
     mc->cpu_index_to_instance_props = spider_ref_cpu_index_to_props;
     mc->get_default_cpu_node_id = spider_ref_get_default_cpu_node_id;
+
+    return;
+}
+
+static void spider_instance_init(Object *obj)
+{
+    Spider *sms = SPIDER(obj);
+
+    object_initialize_child(obj, "pcie", &sms->pcie, TYPE_DESIGNWARE_PCIE_HOST);
+
+    return;
 }
 
 
@@ -425,7 +403,9 @@ static const TypeInfo spider_info = {
     .name = MACHINE_TYPE_NAME("spider-soc"),
     .parent = TYPE_MACHINE,
     .instance_size = sizeof(Spider),
-    .class_init = spider_class_init,
+    .class_size    = sizeof(SpiderClass),
+    .class_init    = spider_class_init,
+    .instance_init = spider_instance_init,   
 };
 
 static void spider_register_types(void)
