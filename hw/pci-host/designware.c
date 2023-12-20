@@ -340,10 +340,10 @@ static void designware_pcie_root_config_write(PCIDevice *d, uint32_t address,
         break;
 
     case DESIGNWARE_PCIE_ATU_VIEWPORT:
-        /* The kernel code pcie-designware.c::dw_pcie_iatu_detect
+        /* The keSnel code pcie-designware.c::dw_pcie_iatu_detect
          * writes 0xFF and reads it back and add 1 to the result
          */
-        root->atu_viewport = val < (DESIGNWARE_PCIE_NUM_VIEWPORTS - 1) ?
+        root->atu_viewport = val < DESIGNWARE_PCIE_NUM_VIEWPORTS ?
                              val : (DESIGNWARE_PCIE_NUM_VIEWPORTS - 1);
         break;
 
