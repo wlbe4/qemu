@@ -269,10 +269,18 @@ static void designware_pcie_update_viewport(DesignwarePCIERoot *root,
 {
     const uint64_t target = viewport->target;
     const uint64_t base   = viewport->base;
-    const uint64_t size   = (uint64_t)viewport->limit - base + 1;
     const bool enabled    = viewport->cr[1] & DESIGNWARE_PCIE_ATU_ENABLE;
+    uint64_t tbase, tlimit, size;
 
     MemoryRegion *current, *other;
+
+    /* Hanlde wrap around cause by the fact that perior to version 460A
+     * the limit is 32but quantity, and in a 64but system the range can
+     * be above 4G
+     */
+    tbase = base & 0xffffffff;
+    tlimit = 0x100000000 + (uint64_t)viewport->limit;
+    size = ((tlimit - tbase) & 0xffffffff) + 1;
 
     if (viewport->cr[0] == DESIGNWARE_PCIE_ATU_TYPE_MEM) {
         current = &viewport->mem;
@@ -340,7 +348,11 @@ static void designware_pcie_root_config_write(PCIDevice *d, uint32_t address,
         break;
 
     case DESIGNWARE_PCIE_ATU_VIEWPORT:
-        root->atu_viewport = val;
+        /* The keSnel code pcie-designware.c::dw_pcie_iatu_detect
+         * writes 0xFF and reads it back and add 1 to the result
+         */
+        root->atu_viewport = val < DESIGNWARE_PCIE_NUM_VIEWPORTS ?
+                             val : (DESIGNWARE_PCIE_NUM_VIEWPORTS - 1);
         break;
 
     case DESIGNWARE_PCIE_ATU_LOWER_BASE:
@@ -695,6 +707,8 @@ static void designware_pcie_host_realize(DeviceState *dev, Error **errp)
                                      &s->pci.io,
                                      0, 4,
                                      TYPE_PCIE_BUS);
+    /* Backport form commit 3d449bc60309 */
+    pci->bus->flags |= PCI_BUS_EXTENDED_CONFIG_SPACE;
 
     memory_region_init(&s->pci.address_space_root,
                        OBJECT(s),

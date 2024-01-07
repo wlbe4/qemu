@@ -15,13 +15,40 @@
 #include "hw/arm/boot.h"
 #include "kvm_arm.h"
 #include "sysemu/sysemu.h"
+#include "net/net.h"
+#include "sysemu/device_tree.h"
 #include "hw/pci/pci.h"
 #include "hw/irq.h"
 #include "hw/boards.h"
 #include "hw/block/flash.h"
 #include "qemu/error-report.h"
+#include "hw/arm/fdt.h"
 #include "hw/arm/spider_soc.h"
 #include "qom/object.h"
+// This should be changed
+#include "hw/pci-host/gpex.h"
+#include "hw/pci-host/designware.h"
+
+#include "hw/misc/unimp.h"
+
+// From linker.h
+// APB_BASE_ADDRESS    0xD000000000
+// From base_addresses.h
+// Base is 0x40000000000
+// #define PCIE_RP_PHY_PCIE_RP_PHY_DUMMY_REGFILE_BASE_ADDR  0x40000600000  //pcie_rp_phy.pcie_rp_phy_dummy_regfile
+#define APB_ADR(x) ((x) - 0x40000000000 + 0xD000000000)
+
+#define PCIE_RP_CTRL_MMU_BASE_ADD 0x4000019E000
+#define PCIE_RP_PHY_PCIE_RP_PHY_DUMMY_REGFILE_BASE_ADDR 0x40000600000
+#define APB_CTRL_MAIN_D2_RP_APB_CTRL_BASE_ADDR 0x40000650000
+
+#if 1
+#define PCIE_BASE  0xE040000000
+#else
+#define PCIE_BASE        APB_ADR(APB_CTRL_MAIN_D2_RP_APB_CTRL_BASE_ADDR)
+#endif
+#define PCIE_RP_BASE     PCIE_BASE
+#define PCIE_RP_PHY_BASE APB_ADR(PCIE_RP_PHY_PCIE_RP_PHY_DUMMY_REGFILE_BASE_ADDR)
 
 /* Board init.  */
 static struct arm_boot_info spider_binfo;
@@ -32,14 +59,34 @@ typedef struct spider_soc_memories_
     const char *    name;
     uint64_t        add;
     uint64_t        size;
-}spider_soc_memories;
+} spider_soc_memories;
 
-spider_soc_memories soc_memories[] = {
+// Keep the enum SpiderMemTypes up to date.
+static spider_soc_memories soc_memories[] = {
     {.name = "SPIDER_GPRAM",   .add = SPIDER_GPRAM_ADDR,    .size = SPIDER_GPRAM_SIZE},
     {.name = "SPIDER_ROM",     .add = SPIDER_ROM_ADDR,      .size = SPIDER_ROM_SIZE},
     {.name = "SPIDER_DRAM",    .add = MM_TOP_DDR,           .size = MM_TOP_DDR_SIZE},
 };
 #define ARRAY_LEN(x) (sizeof(x) / sizeof(x[0]))
+
+static MemMapEntry base_memmap[] = {
+    [SPIDER_GPRAM]              = {SPIDER_GPRAM_ADDR, SPIDER_GPRAM_SIZE},
+    [SPIDER_ROM]                = {SPIDER_ROM_ADDR,   SPIDER_ROM_SIZE},
+    [SPIDER_DRAM]               = {MM_TOP_DDR,        MM_TOP_DDR_SIZE},
+    // Taken from virt.c change to somthing sensible
+#if 1
+    /*                              PCIE_BASE  0xE040000000 */
+    [SPIDER_PCIE_MMIO]          = { PCIE_BASE + 0x10000000, 0x2eff0000 },
+    [SPIDER_PCIE_PIO]           = { PCIE_BASE + 0x3eff0000, 0x00010000 },
+    [SPIDER_PCIE_ECAM]          = { PCIE_BASE + 0x3f000000, 0x01000000 },
+    [SPIDER_HIGH_PCIE_MMIO]     = { 0x0, 512 * GiB },
+#else
+    [SPIDER_PCIE_MMIO]          = { PCIE_BASE,          0x1000 },
+    [SPIDER_PCIE_PIO]           = { PCIE_BASE + 0x1000, 0x1000 },
+    [SPIDER_PCIE_ECAM]          = { PCIE_BASE + 0x2000, 0x1000 },
+    [SPIDER_HIGH_PCIE_MMIO]     = { 0x0, 512 * GiB },
+#endif
+};
 
 static void create_gic(Spider *sms)
 {
@@ -135,6 +182,33 @@ static void create_uart(const Spider *sms, hwaddr base,
     sysbus_connect_irq(s, 0, qdev_get_gpio_in(sms->gic, irq));
 }
 
+static void create_pcie(Spider *sms, Object *cpuobj)
+{
+    //DeviceState *ds;
+    SysBusDevice *s = SYS_BUS_DEVICE(&sms->pcie);
+
+    //ds = qdev_new(TYPE_DESIGNWARE_PCIE_HOST);
+    //s = SYS_BUS_DEVICE(ds);
+    //sysbus_realize_and_unref(s, &error_fatal);
+
+    /* Should be in spider_realise but it is not called! */
+    sysbus_realize(s, &error_abort);
+    sysbus_mmio_map(s, 0, PCIE_RP_BASE);
+    //sysbus_mmio_map(s, 0, 0xE040180000);
+
+    /* Connect IRQ */
+    sysbus_connect_irq(s, 0, qdev_get_gpio_in(sms->gic, SPIDER_PCI_INTA_IRQ));
+    sysbus_connect_irq(s, 1, qdev_get_gpio_in(sms->gic, SPIDER_PCI_INTB_IRQ));
+    sysbus_connect_irq(s, 2, qdev_get_gpio_in(sms->gic, SPIDER_PCI_INTC_IRQ));
+    sysbus_connect_irq(s, 3, qdev_get_gpio_in(sms->gic, SPIDER_PCI_INTD_IRQ));
+
+    /*
+     * PCIe PHY
+     */
+    create_unimplemented_device("pcie-phy", PCIE_RP_PHY_BASE,
+                                0x10000);
+
+}
 
 //MemoryRegion spider_flash;
 //#define FLASH_SIZE          (4 * MiB)
@@ -154,6 +228,16 @@ static void spider_init_machine(MachineState *machine, int board_id)
 
     cpu = ARM_CPU(cpuobj);
 
+    /* High memory is enabled by default */
+    sms->highmem = true;
+    // See create_gic
+    sms->gic_version = SPIDER_GIC_VERSION_3;
+
+    sms->highmem_ecam = false;
+    sms->highmem_mmio = false;
+    //sms->highmem_redists = true;
+
+    sms->memmap = base_memmap;
 //    memory_region_init_rom(&spider_flash, OBJECT(machine), "SPIDER.flash",
 //                           FLASH_SIZE, &error_fatal);
 //    memory_region_add_subregion(sysmem, FLASH_BASE_ADDRESS, &spider_flash);
@@ -171,6 +255,7 @@ static void spider_init_machine(MachineState *machine, int board_id)
 
     create_gic(sms);
     create_uart(sms, SPIDER_UART0_ADDR, sysmem, serial_hd(0));
+    create_pcie(sms, cpuobj);
 
     /* Add PL031 Real Time Clock. */
     //sysbus_create_simple("pl031", 0x101e8000, pic[10]);
@@ -225,6 +310,7 @@ static void spider_init_machine(MachineState *machine, int board_id)
     spider_binfo.board_id = board_id;
     spider_binfo.secure_board_setup = true;
     spider_binfo.secure_boot = true;
+
     arm_load_kernel(cpu, machine, &spider_binfo);
 }
 
@@ -284,6 +370,7 @@ spider_ref_get_default_cpu_node_id(const MachineState *ms, int idx)
 static void spider_class_init(ObjectClass *oc, void *data)
 {
     MachineClass *mc = MACHINE_CLASS(oc);
+    //DeviceClass *dc = DEVICE_CLASS(oc);
 
     mc->desc = "Pliops Spider SoC Cortex-A53";
     mc->init = spider_soc_init;
@@ -298,6 +385,17 @@ static void spider_class_init(ObjectClass *oc, void *data)
     mc->possible_cpu_arch_ids = spider_ref_possible_cpu_arch_ids;
     mc->cpu_index_to_instance_props = spider_ref_cpu_index_to_props;
     mc->get_default_cpu_node_id = spider_ref_get_default_cpu_node_id;
+
+    return;
+}
+
+static void spider_instance_init(Object *obj)
+{
+    Spider *sms = SPIDER(obj);
+
+    object_initialize_child(obj, "pcie", &sms->pcie, TYPE_DESIGNWARE_PCIE_HOST);
+
+    return;
 }
 
 
@@ -305,7 +403,9 @@ static const TypeInfo spider_info = {
     .name = MACHINE_TYPE_NAME("spider-soc"),
     .parent = TYPE_MACHINE,
     .instance_size = sizeof(Spider),
-    .class_init = spider_class_init,
+    .class_size    = sizeof(SpiderClass),
+    .class_init    = spider_class_init,
+    .instance_init = spider_instance_init,   
 };
 
 static void spider_register_types(void)
