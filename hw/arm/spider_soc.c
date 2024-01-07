@@ -102,12 +102,12 @@ static void create_gic(Spider *sms)
                                                    ppibase + timer_irq[irq]));
         }
 
-        qdev_connect_gpio_out_named(cpudev, "gicv3-maintenance-interrupt", 0,
-                                    qdev_get_gpio_in(sms->gic, ppibase
-                                                     + SPIDER_GIC_MAINT_IRQ));
-        qdev_connect_gpio_out_named(cpudev, "pmu-interrupt", 0,
-                                    qdev_get_gpio_in(sms->gic, ppibase
-                                                     + SPIDER_VIRTUAL_PMU_IRQ));
+//        qdev_connect_gpio_out_named(cpudev, "gicv3-maintenance-interrupt", 0,
+//                                    qdev_get_gpio_in(sms->gic, ppibase
+//                                                     + SPIDER_GIC_MAINT_IRQ));
+//        qdev_connect_gpio_out_named(cpudev, "pmu-interrupt", 0,
+//                                    qdev_get_gpio_in(sms->gic, ppibase
+//                                                     + SPIDER_VIRTUAL_PMU_IRQ));
 
         sysbus_connect_irq(gicbusdev, i,                qdev_get_gpio_in(cpudev, ARM_CPU_IRQ));
         sysbus_connect_irq(gicbusdev, i +     smp_cpus, qdev_get_gpio_in(cpudev, ARM_CPU_FIQ));
